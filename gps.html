@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>FIELDMARK — GPS Camera</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500&display=swap');
+
+  :root{
+    --bg:        #191c17;
+    --panel:     #23271f;
+    --panel-2:   #2c3126;
+    --line:      #3a4033;
+    --amber:     #c8963e;
+    --amber-dim: #8a6b34;
+    --moss:      #7a9b76;
+    --bone:      #e9e4d6;
+    --bone-dim:  #a8a495;
+    --red:       #b5533c;
+    --radius:    2px;
+  }
+
+  *{box-sizing:border-box; margin:0; padding:0;}
+
+  html,body{
+    background:var(--bg);
+    color:var(--bone);
+    font-family:'Inter',sans-serif;
+    min-height:100vh;
+    overflow-x:hidden;
+  }
+
+  body{
+    background-image:
+      repeating-linear-gradient(0deg, transparent 0 39px, rgba(122,155,118,0.05) 39px 40px),
+      repeating-linear-gradient(90deg, transparent 0 39px, rgba(122,155,118,0.05) 39px 40px);
+  }
+
+  /* contour-line signature backdrop */
+  .contours{
+    position:fixed; inset:0; z-index:0; pointer-events:none; opacity:0.14;
+  }
+
+  .wrap{
+    position:relative; z-index:1;
+    max-width:720px; margin:0 auto;
+    padding:18px 16px 60px;
+  }
+
+  header{
+    display:flex; align-items:baseline; justify-content:space-between;
+    border-bottom:1px solid var(--line);
+    padding-bottom:12px; margin-bottom:16px;
+  }
+
+  .brand{
+    font-family:'Oswald',sans-serif; font-weight:700;
+    font-size:22px; letter-spacing:0.14em; color:var(--bone);
+    text-transform:uppercase;
+  }
+  .brand span{ color:var(--amber); }
+
+  .tagline{
+    font-family:'JetBrains Mono',monospace;
+    font-size:10.5px; color:var(--bone-dim);
+    letter-spacing:0.06em; text-transform:uppercase;
+    margin-top:2px;
+  }
+
+  .status-chip{
+    font-family:'JetBrains Mono',monospace;
+    font-size:11px; letter-spacing:0.05em;
+    padding:5px 10px; border:1px solid var(--line);
+    border-radius:var(--radius); display:flex; align-items:center; gap:6px;
+    white-space:nowrap;
+  }
+  .dot{ width:7px; height:7px; border-radius:50%; background:var(--bone-dim); flex-shrink:0; }
+  .dot.live{ background:var(--moss); box-shadow:0 0 6px var(--moss); animation:pulse 1.6s infinite; }
+  .dot.bad{ background:var(--red); }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.35;} }
+
+  /* ---- viewfinder ---- */
+  .viewfinder{
+    position:relative;
+    background:#000;
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    overflow:hidden;
+    aspect-ratio:3/4;
+    max-height:70vh;
+  }
+  video, canvas.result{
+    width:100%; height:100%; object-fit:cover; display:block;
+  }
+  .hidden{ display:none !important; }
+
+  .corner{
+    position:absolute; width:22px; height:22px; border:2px solid var(--amber); opacity:0.85;
+    z-index:3;
+  }
+  .corner.tl{ top:10px; left:10px; border-right:none; border-bottom:none; }
+  .corner.tr{ top:10px; right:10px; border-left:none; border-bottom:none; }
+  .corner.bl{ bottom:10px; left:10px; border-right:none; border-top:none; }
+  .corner.br{ bottom:10px; right:10px; border-left:none; border-top:none; }
+
+  .vf-overlay{
+    position:absolute; inset:0; z-index:2; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+    padding:12px;
+  }
+
+  .crosshair{
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:36px; height:36px; z-index:2; pointer-events:none; opacity:0.55;
+  }
+  .crosshair::before, .crosshair::after{
+    content:''; position:absolute; background:var(--moss);
+  }
+  .crosshair::before{ top:50%; left:0; width:100%; height:1px; }
+  .crosshair::after{ left:50%; top:0; height:100%; width:1px; }
+
+  .readout{
+    align-self:flex-start;
+    background:rgba(25,28,23,0.72);
+    border:1px solid rgba(122,155,118,0.35);
+    padding:6px 9px; border-radius:var(--radius);
+    font-family:'JetBrains Mono',monospace; font-size:10.5px;
+    color:var(--moss); letter-spacing:0.03em; line-height:1.5;
+  }
+  .readout .l{ color:var(--bone-dim); }
+
+  .placeholder{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:14px; text-align:center; padding:30px;
+    color:var(--bone-dim); z-index:1;
+  }
+  .placeholder svg{ width:44px; height:44px; opacity:0.4; }
+  .placeholder .msg{ font-size:13px; line-height:1.5; max-width:280px; }
+  .placeholder button{ margin-top:4px; }
+
+  /* ---- controls ---- */
+  .controls{
+    display:flex; align-items:center; justify-content:center; gap:22px;
+    padding:20px 0 6px;
+  }
+
+  .btn{
+    font-family:'JetBrains Mono',monospace; font-size:11px; letter-spacing:0.08em;
+    text-transform:uppercase; cursor:pointer; border-radius:var(--radius);
+    border:1px solid var(--line); background:var(--panel); color:var(--bone);
+    padding:10px 14px; transition:border-color .15s, color .15s, background .15s;
+  }
+  .btn:hover{ border-color:var(--amber-dim); color:var(--amber); }
+  .btn:disabled{ opacity:0.35; cursor:not-allowed; }
+  .btn.primary{
+    background:var(--amber); color:#191c17; border-color:var(--amber);
+    font-weight:700;
+  }
+  .btn.primary:hover{ background:#dba750; color:#191c17; }
+  .btn.ghost{ background:transparent; }
+
+  .shutter{
+    width:64px; height:64px; border-radius:50%;
+    border:3px solid var(--amber); background:transparent;
+    display:flex; align-items:center; justify-content:center;
+    cursor:pointer; flex-shrink:0; transition:transform .1s;
+  }
+  .shutter:active{ transform:scale(0.92); }
+  .shutter::before{
+    content:''; width:50px; height:50px; border-radius:50%; background:var(--amber);
+  }
+  .shutter:disabled{ opacity:0.3; cursor:not-allowed; }
+  .shutter:disabled::before{ background:var(--bone-dim); }
+
+  .iconbtn{
+    width:44px; height:44px; border-radius:50%;
+    border:1px solid var(--line); background:var(--panel); color:var(--bone-dim);
+    display:flex; align-items:center; justify-content:center; cursor:pointer;
+    flex-shrink:0;
+  }
+  .iconbtn:hover{ border-color:var(--amber-dim); color:var(--amber); }
+  .iconbtn svg{ width:19px; height:19px; }
+
+  /* ---- data panel ---- */
+  .panel{
+    margin-top:22px; border:1px solid var(--line); border-radius:var(--radius);
+    background:var(--panel);
+  }
+  .panel-head{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:9px 12px; border-bottom:1px solid var(--line);
+    font-family:'Oswald',sans-serif; font-size:11px; letter-spacing:0.12em;
+    text-transform:uppercase; color:var(--bone-dim);
+  }
+  .panel-head .n{ color:var(--amber); }
+
+  .grid{
+    display:grid; grid-template-columns:repeat(2,1fr);
+    gap:1px; background:var(--line);
+  }
+  .cell{
+    background:var(--panel); padding:10px 12px;
+  }
+  .cell .lbl{
+    font-family:'JetBrains Mono',monospace; font-size:9.5px; letter-spacing:0.08em;
+    text-transform:uppercase; color:var(--bone-dim); margin-bottom:3px;
+  }
+  .cell .val{
+    font-family:'JetBrains Mono',monospace; font-size:14px; color:var(--bone);
+    letter-spacing:0.01em; word-break:break-word;
+  }
+  .cell .val.amber{ color:var(--amber); }
+  .cell.wide{ grid-column:1 / -1; }
+
+  /* ---- gallery ---- */
+  .gallery-section{ margin-top:26px; }
+  .gallery-title{
+    font-family:'Oswald',sans-serif; font-size:12px; letter-spacing:0.12em;
+    text-transform:uppercase; color:var(--bone-dim); margin-bottom:10px;
+    display:flex; justify-content:space-between; align-items:center;
+  }
+  .gallery-title .n{ color:var(--amber); }
+  .gallery{
+    display:grid; grid-template-columns:repeat(auto-fill, minmax(96px,1fr));
+    gap:8px;
+  }
+  .thumb{
+    position:relative; aspect-ratio:3/4; border:1px solid var(--line);
+    border-radius:var(--radius); overflow:hidden; cursor:pointer;
+    background:#000;
+  }
+  .thumb img{ width:100%; height:100%; object-fit:cover; display:block; }
+  .thumb .dl{
+    position:absolute; bottom:0; right:0; background:rgba(25,28,23,0.85);
+    padding:4px 6px; font-family:'JetBrains Mono',monospace; font-size:9px;
+    color:var(--amber); border-top-left-radius:var(--radius);
+  }
+  .empty-note{
+    font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--bone-dim);
+    padding:16px; text-align:center; border:1px dashed var(--line); border-radius:var(--radius);
+  }
+
+  .result-actions{
+    display:flex; gap:10px; padding:14px 0 0; justify-content:center; flex-wrap:wrap;
+  }
+
+  footer{
+    margin-top:30px; padding-top:14px; border-top:1px solid var(--line);
+    font-family:'JetBrains Mono',monospace; font-size:9.5px; color:var(--bone-dim);
+    letter-spacing:0.05em; text-align:center;
+  }
+
+  @media (max-width:420px){
+    .grid{ grid-template-columns:1fr; }
+    .brand{ font-size:19px; }
+  }
+</style>
+</head>
+<body>
+
+<svg class="contours" viewBox="0 0 800 800" preserveAspectRatio="xMidYMid slice">
+  <g fill="none" stroke="#7a9b76" stroke-width="1">
+    <path d="M -50 120 Q 200 60 400 140 T 850 100"/>
+    <path d="M -50 200 Q 220 130 420 220 T 850 190"/>
+    <path d="M -50 280 Q 240 210 440 300 T 850 270"/>
+    <path d="M -50 500 Q 180 440 380 520 T 850 480"/>
+    <path d="M -50 580 Q 200 520 400 600 T 850 570"/>
+    <path d="M -50 660 Q 220 610 420 680 T 850 650"/>
+  </g>
+</svg>
+
+<div class="wrap">
+  <header>
+    <div>
+      <div class="brand">FIELD<span>MARK</span></div>
+      <div class="tagline">Geotagged field photography</div>
+    </div>
+    <div class="status-chip">
+      <span id="gpsDot" class="dot"></span>
+      <span id="gpsStatusText">GPS —</span>
+    </div>
+  </header>
+
+  <div id="secureWarning" class="hidden" style="background:#4a2620;border:1px solid #b5533c;color:#f0d9d2;font-family:'JetBrains Mono',monospace;font-size:11.5px;line-height:1.6;padding:12px 14px;border-radius:2px;margin-bottom:14px;">
+    ⚠ This page is not running on <b>https://</b> or <b>localhost</b>. Browsers block camera and GPS access outside a secure context, so nothing below will work until you serve it properly. See the instructions under this page.
+  </div>
+
+  <div class="viewfinder" id="viewfinder">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="resultCanvas" class="result hidden"></canvas>
+
+    <div id="placeholder" class="placeholder">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      <div class="msg" id="placeholderMsg">Camera access is needed to take geotagged photos. Tap below to start — your browser will ask for camera and location permission.</div>
+      <button class="btn primary" id="startBtn">Start Camera</button>
+    </div>
+
+    <div class="corner tl"></div><div class="corner tr"></div>
+    <div class="corner bl"></div><div class="corner br"></div>
+    <div class="crosshair" id="crosshair"></div>
+
+    <div class="vf-overlay">
+      <div class="readout" id="liveReadout"><span class="l">LAT</span> —&nbsp;&nbsp;<span class="l">LON</span> —</div>
+      <div></div>
+    </div>
+  </div>
+
+  <div class="controls" id="liveControls">
+    <div class="iconbtn" id="switchBtn" title="Switch camera">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M17 2l4 4-4 4"/><path d="M21 6H8a4 4 0 00-4 4"/><path d="M7 22l-4-4 4-4"/><path d="M3 18h13a4 4 0 004-4"/></svg>
+    </div>
+    <button class="shutter" id="shutterBtn" disabled></button>
+    <div class="iconbtn" id="galleryScrollBtn" title="View captures">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="1"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+    </div>
+  </div>
+
+  <div class="result-actions hidden" id="resultActions">
+    <button class="btn" id="retakeBtn">Retake</button>
+    <button class="btn primary" id="saveBtn">Save Photo</button>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head">Position Data <span class="n" id="accBadge">±—m</span></div>
+    <div class="grid">
+      <div class="cell">
+        <div class="lbl">Latitude</div>
+        <div class="val amber" id="fLat">—</div>
+      </div>
+      <div class="cell">
+        <div class="lbl">Longitude</div>
+        <div class="val amber" id="fLon">—</div>
+      </div>
+      <div class="cell">
+        <div class="lbl">Altitude</div>
+        <div class="val" id="fAlt">—</div>
+      </div>
+      <div class="cell">
+        <div class="lbl">Accuracy</div>
+        <div class="val" id="fAcc">—</div>
+      </div>
+      <div class="cell wide">
+        <div class="lbl">Local Time</div>
+        <div class="val" id="fTime">—</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="gallery-section">
+    <div class="gallery-title">Captures <span class="n" id="capCount">0</span></div>
+    <div id="galleryEmpty" class="empty-note">No photos captured yet this session.</div>
+    <div class="gallery" id="gallery"></div>
+  </div>
+
+  <footer>FIELDMARK — coordinates &amp; timestamps are burned into each saved image. photos are not uploaded anywhere; everything stays in this browser tab.</footer>
+</div>
+
+<script>
+(function(){
+  const video = document.getElementById('video');
+  const resultCanvas = document.getElementById('resultCanvas');
+  const viewfinder = document.getElementById('viewfinder');
+  const placeholder = document.getElementById('placeholder');
+  const startBtn = document.getElementById('startBtn');
+  const shutterBtn = document.getElementById('shutterBtn');
+  const switchBtn = document.getElementById('switchBtn');
+  const liveControls = document.getElementById('liveControls');
+  const resultActions = document.getElementById('resultActions');
+  const retakeBtn = document.getElementById('retakeBtn');
+  const saveBtn = document.getElementById('saveBtn');
+  const gpsDot = document.getElementById('gpsDot');
+  const gpsStatusText = document.getElementById('gpsStatusText');
+  const liveReadout = document.getElementById('liveReadout');
+  const gallery = document.getElementById('gallery');
+  const galleryEmpty = document.getElementById('galleryEmpty');
+  const capCount = document.getElementById('capCount');
+  const accBadge = document.getElementById('accBadge');
+
+  const fLat = document.getElementById('fLat');
+  const fLon = document.getElementById('fLon');
+  const fAlt = document.getElementById('fAlt');
+  const fAcc = document.getElementById('fAcc');
+  const fTime = document.getElementById('fTime');
+
+  let stream = null;
+  let facingMode = 'environment';
+  let currentPosition = null;
+  let watchId = null;
+  let captures = [];
+  let lastBlobUrl = null;
+
+  // Secure-context check: getUserMedia/geolocation are blocked outside https/localhost
+  const isSecure = window.isSecureContext ||
+    location.protocol === 'https:' ||
+    location.hostname === 'localhost' ||
+    location.hostname === '127.0.0.1';
+  if(!isSecure){
+    document.getElementById('secureWarning').classList.remove('hidden');
+  }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    document.getElementById('placeholderMsg').textContent =
+      'This browser does not expose camera access here (often because the page isn\\'t served over https/localhost, or the browser blocks it entirely). Try Chrome or Safari over a proper https/localhost address.';
+  }
+
+  function fmtCoord(n, dir){
+    if(n === null || n === undefined) return '—';
+    const abs = Math.abs(n);
+    const deg = Math.floor(abs);
+    const minFloat = (abs - deg) * 60;
+    const min = Math.floor(minFloat);
+    const sec = ((minFloat - min) * 60).toFixed(1);
+    const letter = n >= 0 ? dir[0] : dir[1];
+    return `${deg}°${min}'${sec}" ${letter}`;
+  }
+  function fmtDecimal(n){
+    return (n === null || n === undefined) ? '—' : n.toFixed(6) + '°';
+  }
+
+  function updatePositionUI(pos){
+    currentPosition = pos;
+    const c = pos.coords;
+    gpsDot.className = 'dot live';
+    gpsStatusText.textContent = 'GPS LOCKED';
+
+    fLat.textContent = fmtCoord(c.latitude, ['N','S']);
+    fLon.textContent = fmtCoord(c.longitude, ['E','W']);
+    fAlt.textContent = (c.altitude !== null && c.altitude !== undefined) ? Math.round(c.altitude) + ' m' : 'Not available';
+    fAcc.textContent = c.accuracy ? '±' + Math.round(c.accuracy) + ' m' : '—';
+    accBadge.textContent = c.accuracy ? '±' + Math.round(c.accuracy) + 'm' : '±—m';
+
+    const now = new Date();
+    fTime.textContent = now.toLocaleString();
+
+    liveReadout.innerHTML = `<span class="l">LAT</span> ${fmtDecimal(c.latitude)}&nbsp;&nbsp;<span class="l">LON</span> ${fmtDecimal(c.longitude)}`;
+  }
+
+  function gpsError(err){
+    gpsDot.className = 'dot bad';
+    gpsStatusText.textContent = err.code === 1 ? 'GPS DENIED' : 'GPS UNAVAILABLE';
+    liveReadout.innerHTML = `<span class="l">LAT</span> —&nbsp;&nbsp;<span class="l">LON</span> —`;
+  }
+
+  function startGeolocation(){
+    if(!('geolocation' in navigator)){
+      gpsStatusText.textContent = 'GPS UNSUPPORTED';
+      return;
+    }
+    gpsStatusText.textContent = 'GPS SEARCHING…';
+    if(watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = navigator.geolocation.watchPosition(updatePositionUI, gpsError, {
+      enableHighAccuracy: true,
+      maximumAge: 2000,
+      timeout: 15000
+    });
+  }
+
+  async function startCamera(){
+    try{
+      if(stream){
+        stream.getTracks().forEach(t => t.stop());
+      }
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode } },
+        audio: false
+      });
+      video.srcObject = stream;
+      placeholder.classList.add('hidden');
+      video.classList.remove('hidden');
+      resultCanvas.classList.add('hidden');
+      liveControls.classList.remove('hidden');
+      resultActions.classList.add('hidden');
+      shutterBtn.disabled = true; // re-enabled once the stream actually delivers frames
+      video.onloadedmetadata = () => {
+        video.play().catch(()=>{});
+        shutterBtn.disabled = false;
+      };
+      startGeolocation();
+    }catch(err){
+      let reason = err.message || String(err);
+      if(err.name === 'NotAllowedError') reason = 'Permission was denied. Check your browser/site settings and allow camera access, then reload.';
+      if(err.name === 'NotFoundError') reason = 'No camera was found on this device.';
+      if(err.name === 'NotReadableError') reason = 'The camera is already in use by another app.';
+      placeholder.classList.remove('hidden');
+      placeholder.querySelector('.msg').textContent =
+        'Camera could not start: ' + reason;
+      startBtn.textContent = 'Try Again';
+    }
+  }
+
+  function drawStamp(ctx, w, h, pos){
+    const barH = Math.max(70, h * 0.11);
+    const y0 = h - barH;
+
+    ctx.fillStyle = 'rgba(20,23,18,0.72)';
+    ctx.fillRect(0, y0, w, barH);
+
+    ctx.strokeStyle = 'rgba(200,150,62,0.9)';
+    ctx.lineWidth = Math.max(2, w * 0.003);
+    ctx.beginPath();
+    ctx.moveTo(0, y0);
+    ctx.lineTo(w, y0);
+    ctx.stroke();
+
+    const pad = w * 0.025;
+    const baseSize = Math.max(13, w * 0.028);
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = '#c8963e';
+    ctx.font = `700 ${baseSize}px 'JetBrains Mono', monospace`;
+    let line1;
+    if(pos){
+      line1 = `${fmtCoord(pos.coords.latitude, ['N','S'])}   ${fmtCoord(pos.coords.longitude, ['E','W'])}`;
+    } else {
+      line1 = 'LOCATION UNAVAILABLE';
+    }
+    ctx.fillText(line1, pad, y0 + barH * 0.36);
+
+    ctx.fillStyle = '#a8a495';
+    ctx.font = `500 ${baseSize * 0.72}px 'JetBrains Mono', monospace`;
+    const now = new Date();
+    const acc = pos && pos.coords.accuracy ? `±${Math.round(pos.coords.accuracy)}m` : '';
+    const alt = (pos && pos.coords.altitude !== null && pos.coords.altitude !== undefined) ? `  ALT ${Math.round(pos.coords.altitude)}m` : '';
+    const line2 = `${now.toLocaleString()}   ${acc}${alt}`;
+    ctx.fillText(line2, pad, y0 + barH * 0.72);
+
+    // small crosshair mark, right side
+    const cx = w - pad - baseSize*0.6;
+    const cy = y0 + barH/2;
+    ctx.strokeStyle = 'rgba(122,155,118,0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy); ctx.lineTo(cx + 10, cy);
+    ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy + 10);
+    ctx.stroke();
+  }
+
+  function capturePhoto(){
+    const w = video.videoWidth;
+    const h = video.videoHeight;
+    if(!w || !h){
+      alert('Camera feed is not ready yet — wait a moment for the picture to appear, then try again.');
+      return;
+    }
+
+    resultCanvas.width = w;
+    resultCanvas.height = h;
+    const ctx = resultCanvas.getContext('2d');
+
+    // mirror check not needed (rear/front both drawn as-is)
+    ctx.drawImage(video, 0, 0, w, h);
+    drawStamp(ctx, w, h, currentPosition);
+
+    video.classList.add('hidden');
+    resultCanvas.classList.remove('hidden');
+    liveControls.classList.add('hidden');
+    resultActions.classList.remove('hidden');
+  }
+
+  function retake(){
+    resultCanvas.classList.add('hidden');
+    video.classList.remove('hidden');
+    liveControls.classList.remove('hidden');
+    resultActions.classList.add('hidden');
+  }
+
+  function saveCurrentPhoto(){
+    resultCanvas.toBlob(function(blob){
+      const url = URL.createObjectURL(blob);
+      const stamp = new Date();
+      const filename = `fieldmark_${stamp.toISOString().replace(/[:.]/g,'-')}.jpg`;
+
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      captures.unshift({ url, filename, time: stamp });
+      renderGallery();
+
+      setTimeout(() => retake(), 300);
+    }, 'image/jpeg', 0.92);
+  }
+
+  function renderGallery(){
+    capCount.textContent = captures.length;
+    galleryEmpty.classList.toggle('hidden', captures.length > 0);
+    gallery.innerHTML = '';
+    captures.forEach(cap => {
+      const div = document.createElement('div');
+      div.className = 'thumb';
+      div.innerHTML = `<img src="${cap.url}" alt="capture"><div class="dl">JPG</div>`;
+      div.addEventListener('click', () => {
+        const a = document.createElement('a');
+        a.href = cap.url; a.download = cap.filename;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      });
+      gallery.appendChild(div);
+    });
+  }
+
+  startBtn.addEventListener('click', startCamera);
+  shutterBtn.addEventListener('click', capturePhoto);
+  retakeBtn.addEventListener('click', retake);
+  saveBtn.addEventListener('click', saveCurrentPhoto);
+  switchBtn.addEventListener('click', () => {
+    facingMode = facingMode === 'environment' ? 'user' : 'environment';
+    startCamera();
+  });
+  document.getElementById('galleryScrollBtn').addEventListener('click', () => {
+    document.querySelector('.gallery-section').scrollIntoView({ behavior:'smooth', block:'start' });
+  });
+})();
+</script>
+
+</body>
+</html>
